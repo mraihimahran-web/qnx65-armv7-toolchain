@@ -1,0 +1,279 @@
+
+name: NBT Evo ID4 - Window V032
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build QNX toolchain
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --target base-env \
+            --build-arg BASE=base-8.5 \
+            -t qnx65-builder .
+
+      - name: Create window prototype
+        run: |
+          mkdir -p output
+          cat > id4_window.c <<'EOF'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <dlfcn.h>
+          #include <unistd.h>
+
+          enum {
+              BUFFER_SIZE = 5,
+              FORMAT = 14,
+              POINTER = 34,
+              POSITION = 35,
+              RENDER_BUFFERS = 37,
+              SIZE = 40,
+              STRIDE = 44,
+              USAGE = 48,
+              VISIBLE = 51,
+              RENDER_BUFFER_COUNT = 53,
+              ZORDER = 54,
+              RGBX8888 = 9,
+              USAGE_WRITE = 4
+          };
+
+          #define LOAD(fn) do { \
+              *(void **)(&fn) = dlsym(lib, #fn); \
+              if (!(fn)) { \
+                  printf("MISSING: %s\n", #fn); \
+                  goto cleanup; \
+              } \
+          } while (0)
+
+          #define CHECK(call) do { \
+              if ((call) != 0) { \
+                  perror(#call); \
+                  goto cleanup; \
+              } \
+          } while (0)
+
+          int main(void)
+          {
+              void *ctx = NULL;
+              void *win = NULL;
+              void *buffers[2] = {NULL, NULL};
+              void *pixels = NULL;
+
+              int size[2] = {320, 180};
+              int actual[2] = {0, 0};
+              int position[2] = {40, 40};
+              int rect[4] = {0, 0, 320, 180};
+
+              int format = RGBX8888;
+              int usage = USAGE_WRITE;
+              int visible = 1;
+              int stride = 0;
+              int count = 0;
+              int zorder = 1;
+              int actual_visible = -1;
+              int result = 1;
+
+              int (*screen_create_context)(void **, int);
+              int (*screen_destroy_context)(void *) = NULL;
+              int (*screen_create_window)(void **, void *);
+              int (*screen_destroy_window)(void *) = NULL;
+              int (*screen_set_window_property_iv)
+                  (void *, int, const int *);
+              int (*screen_get_window_property_iv)
+                  (void *, int, int *);
+              int (*screen_create_window_buffers)(void *, int);
+              int (*screen_get_window_property_pv)
+                  (void *, int, void **);
+              int (*screen_get_buffer_property_iv)
+                  (void *, int, int *);
+              int (*screen_get_buffer_property_pv)
+                  (void *, int, void **);
+              int (*screen_post_window)
+                  (void *, void *, int, const int *, int);
+              int (*screen_flush_context)(void *, int);
+
+              setbuf(stdout, NULL);
+              alarm(25);
+
+              printf("NBT EVO ID4 - WINDOW V0.3.2\n");
+
+              void *lib = dlopen(
+                  "/fs/sda0/lib/libscreen.so.1",
+                  RTLD_NOW);
+
+              if (!lib) {
+                  printf("ERROR: %s\n", dlerror());
+                  return 1;
+              }
+
+              LOAD(screen_create_context);
+              LOAD(screen_destroy_context);
+              LOAD(screen_create_window);
+              LOAD(screen_destroy_window);
+              LOAD(screen_set_window_property_iv);
+              LOAD(screen_get_window_property_iv);
+              LOAD(screen_create_window_buffers);
+              LOAD(screen_get_window_property_pv);
+              LOAD(screen_get_buffer_property_iv);
+              LOAD(screen_get_buffer_property_pv);
+              LOAD(screen_post_window);
+              LOAD(screen_flush_context);
+
+              CHECK(screen_create_context(&ctx, 0));
+              printf("CONTEXT OK\n");
+
+              CHECK(screen_create_window(&win, ctx));
+              printf("WINDOW OK\n");
+
+              CHECK(screen_set_window_property_iv(
+                  win, FORMAT, &format));
+
+              CHECK(screen_set_window_property_iv(
+                  win, USAGE, &usage));
+
+              CHECK(screen_set_window_property_iv(
+                  win, SIZE, size));
+
+              CHECK(screen_set_window_property_iv(
+                  win, BUFFER_SIZE, size));
+
+              CHECK(screen_set_window_property_iv(
+                  win, POSITION, position));
+
+              CHECK(screen_create_window_buffers(win, 2));
+
+              CHECK(screen_get_window_property_iv(
+                  win, RENDER_BUFFER_COUNT, &count));
+
+              if (count < 1 || count > 2)
+                  goto cleanup;
+
+              CHECK(screen_get_window_property_pv(
+                  win, RENDER_BUFFERS, buffers));
+
+              if (!buffers[0])
+                  goto cleanup;
+
+              CHECK(screen_get_buffer_property_iv(
+                  buffers[0], BUFFER_SIZE, actual));
+
+              CHECK(screen_get_buffer_property_iv(
+                  buffers[0], FORMAT, &format));
+
+              CHECK(screen_get_buffer_property_iv(
+                  buffers[0], STRIDE, &stride));
+
+              CHECK(screen_get_buffer_property_pv(
+                  buffers[0], POINTER, &pixels));
+
+              if (!pixels || format != RGBX8888 ||
+                  actual[0] != 320 || actual[1] != 180 ||
+                  stride < 1280 || stride > 65536) {
+                  printf("INVALID BUFFER\n");
+                  goto cleanup;
+              }
+
+              printf("BUFFER OK: stride=%d\n", stride);
+
+              for (int y = 0; y < 180; y++) {
+                  unsigned char *row =
+                      (unsigned char *)pixels + y * stride;
+
+                  for (int x = 0; x < 320; x++) {
+                      row[x * 4 + 0] = 0;
+                      row[x * 4 + 1] = 220;
+                      row[x * 4 + 2] = 0;
+                      row[x * 4 + 3] = 255;
+                  }
+              }
+
+              CHECK(screen_set_window_property_iv(
+                  win, VISIBLE, &visible));
+
+              CHECK(screen_post_window(
+                  win, buffers[0], 1, rect, 0));
+
+              printf("FRAME POSTED\n");
+
+              if (screen_set_window_property_iv(
+                  win, ZORDER, &zorder) != 0)
+                  perror("ZORDER SET ERROR");
+
+              if (screen_set_window_property_iv(
+                  win, VISIBLE, &visible) != 0)
+                  perror("VISIBLE SET ERROR");
+
+              if (screen_flush_context(ctx, 0) != 0)
+                  perror("FLUSH ERROR");
+              else
+                  printf("FLUSH OK\n");
+
+              if (screen_get_window_property_iv(
+                  win, VISIBLE, &actual_visible) == 0)
+                  printf("VISIBLE=%d\n", actual_visible);
+              else
+                  perror("VISIBLE GET ERROR");
+
+              if (screen_get_window_property_iv(
+                  win, ZORDER, &zorder) == 0)
+                  printf("ZORDER=%d\n", zorder);
+              else
+                  perror("ZORDER GET ERROR");
+
+              printf("DISPLAY TEST V0.3.2\n");
+
+              sleep(10);
+              result = 0;
+
+          cleanup:
+              if (win && screen_destroy_window) {
+                  if (screen_destroy_window(win) != 0)
+                      result = 1;
+              }
+
+              if (ctx && screen_destroy_context) {
+                  if (screen_destroy_context(ctx) != 0)
+                      result = 1;
+              }
+
+              dlclose(lib);
+              alarm(0);
+
+              if (result == 0)
+                  printf("WINDOW TEST FINISHED - CLOSED\n");
+              else
+                  printf("WINDOW TEST FAILED\n");
+
+              return result;
+          }
+          EOF
+
+      - name: Compile window prototype
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            qnx65-builder \
+            arm-unknown-nto-qnx6.5.0eabi-gcc \
+            -std=gnu99 -O2 -Wall id4_window.c \
+            -o output/id4_window
+
+      - name: Verify executable
+        run: |
+          file output/id4_window
+          sha256sum output/id4_window
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NBT-EVO-ID4-Window-V032
+          path: output/id4_window
