@@ -1,0 +1,234 @@
+name: NBT Evo ID4 - ILM V044
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build QNX toolchain with cache
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          platforms: linux/amd64
+          target: base-env
+          build-args: BASE=base-8.5
+          tags: qnx65-builder:latest
+          load: true
+          push: false
+          cache-from: type=gha,scope=qnx65-id4
+          cache-to: type=gha,scope=qnx65-id4,mode=max,ignore-error=true
+      - name: Create ILM layer probe
+        run: |
+          mkdir -p output
+          cat > id4_ilm044.c <<'EOF'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <dlfcn.h>
+          #include <unistd.h>
+          #include <string.h>
+
+          #define LOAD(lib, fn) do { *(void **)(&fn) = dlsym(lib,#fn); if (!(fn)) { printf("MISSING: %s\n",#fn); goto cleanup; } } while (0)
+          #define CHECK(x) do { if ((x) != 0) { perror(#x); goto cleanup; } } while (0)
+
+          int main(void) {
+          void *s = NULL, *ilm = NULL, *ctx = NULL, *win = NULL, *buf = NULL, *pixels = NULL;
+          int initialized = 0, owned = 0, visibility_attempt = 0, result = 1, rc;
+          uint32_t sid = 0, n = 0, *ids = NULL, original[128], order[129], nl = 0;
+          uint32_t lid = 0x7f00eac0, requested = lid;
+          int layer_owned = 0;
+          int size[2] = {320,180}, actual[2] = {0,0}, pos[2] = {40,40}, rect[4] = {0,0,320,180};
+          int format = 9, usage = 4, stride = 0, buffers = 0, visible = 1;
+          char name[32], actual_id[64] = {0};
+          int (*ilm_init)(void), (*ilm_destroy)(void) = NULL, (*ilm_commitChanges)(void) = NULL;
+          int (*ilm_getSurfaceIDs)(uint32_t *,uint32_t **);
+          int (*ilm_getLayerIDsOnScreen)(uint32_t,uint32_t *,uint32_t **);
+          int (*ilm_getSurfaceIDsOnLayer)(uint32_t,uint32_t *,uint32_t **);
+          int (*ilm_surfaceSetVisibility)(uint32_t,uint32_t) = NULL;
+          int (*ilm_surfaceGetVisibility)(uint32_t,uint32_t *);
+          int (*ilm_getLayerIDs)(uint32_t *,uint32_t **);
+          int (*ilm_layerCreateWithDimension)(uint32_t *,uint32_t,uint32_t);
+          int (*ilm_layerRemove)(uint32_t) = NULL;
+          int (*ilm_layerAddSurface)(uint32_t,uint32_t);
+          int (*ilm_layerSetVisibility)(uint32_t,uint32_t) = NULL;
+          int (*ilm_displaySetRenderOrder)(uint32_t,uint32_t *,uint32_t) = NULL;
+          int (*ilm_layerSetSourceRectangle)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+          int (*ilm_layerSetDestinationRectangle)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+          int (*ilm_surfaceSetSourceRectangle)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+          int (*ilm_surfaceSetDestinationRectangle)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+          int (*screen_create_context)(void **,int), (*screen_destroy_context)(void *) = NULL;
+          int (*screen_create_window)(void **,void *), (*screen_destroy_window)(void *) = NULL;
+          int (*screen_set_window_property_iv)(void *,int,const int *), (*screen_get_window_property_iv)(void *,int,int *);
+          int (*screen_set_window_property_cv)(void *,int,int,const char *), (*screen_get_window_property_cv)(void *,int,int,char *);
+          int (*screen_create_window_buffers)(void *,int), (*screen_get_window_property_pv)(void *,int,void **);
+          int (*screen_get_buffer_property_iv)(void *,int,int *), (*screen_get_buffer_property_pv)(void *,int,void **);
+          int (*screen_post_window)(void *,void *,int,const int *,int), (*screen_flush_context)(void *,int);
+
+          setbuf(stdout,NULL); alarm(90);
+          printf("NBT EVO ID4 - ILM V0.4.4\n");
+          ilm = dlopen("/fs/sda0/opt/sys/lib/libilmClient.gpp.so.1",RTLD_NOW);
+          if (!ilm) { printf("ILM LOAD ERROR: %s\n",dlerror()); goto cleanup; }
+          s = dlopen("/fs/sda0/lib/libscreen.so.1",RTLD_NOW);
+          if (!s) { printf("SCREEN LOAD ERROR: %s\n",dlerror()); goto cleanup; }
+          LOAD(ilm,ilm_init); LOAD(ilm,ilm_destroy); LOAD(ilm,ilm_getSurfaceIDs);
+          LOAD(ilm,ilm_getLayerIDsOnScreen); LOAD(ilm,ilm_getSurfaceIDsOnLayer);
+          LOAD(ilm,ilm_surfaceSetVisibility); LOAD(ilm,ilm_surfaceGetVisibility);
+          LOAD(ilm,ilm_commitChanges); LOAD(ilm,ilm_getLayerIDs);
+          LOAD(ilm,ilm_layerCreateWithDimension); LOAD(ilm,ilm_layerRemove);
+          LOAD(ilm,ilm_layerAddSurface); LOAD(ilm,ilm_layerSetVisibility);
+          LOAD(ilm,ilm_displaySetRenderOrder);
+          LOAD(ilm,ilm_layerSetSourceRectangle); LOAD(ilm,ilm_layerSetDestinationRectangle);
+          LOAD(ilm,ilm_surfaceSetSourceRectangle); LOAD(ilm,ilm_surfaceSetDestinationRectangle);
+          LOAD(s,screen_create_context); LOAD(s,screen_destroy_context);
+          LOAD(s,screen_create_window); LOAD(s,screen_destroy_window);
+          LOAD(s,screen_set_window_property_iv); LOAD(s,screen_get_window_property_iv);
+          LOAD(s,screen_set_window_property_cv); LOAD(s,screen_get_window_property_cv);
+          LOAD(s,screen_create_window_buffers); LOAD(s,screen_get_window_property_pv);
+          LOAD(s,screen_get_buffer_property_iv); LOAD(s,screen_get_buffer_property_pv);
+          LOAD(s,screen_post_window); LOAD(s,screen_flush_context);
+          rc = ilm_init(); printf("ILM INIT=%d\n",rc); if (rc) goto cleanup; initialized=1;
+          rc = ilm_getSurfaceIDs(&n,&ids);
+          if (rc || n>1024 || (n && !ids)) goto cleanup;
+          for (uint32_t candidate=60000; candidate<60032; ++candidate) {
+          int found=0;
+          for (uint32_t i=0;i<n;++i) if(ids[i]==candidate) found=1;
+          if(!found) { sid=candidate; break; }
+          }
+          if(!sid) { printf("NO FREE TEST ID\n"); goto cleanup; }
+          snprintf(name,sizeof(name),"%u",(unsigned)sid);
+          CHECK(screen_create_context(&ctx,0)); CHECK(screen_create_window(&win,ctx));
+          CHECK(screen_set_window_property_cv(win,20,strlen(name)+1,name));
+          CHECK(screen_get_window_property_cv(win,20,sizeof(actual_id),actual_id));
+          actual_id[63]=0;
+          if(strcmp(name,actual_id)) goto cleanup;
+          printf("WINDOW ID=%s\n",actual_id);
+          CHECK(screen_set_window_property_iv(win,14,&format));
+          CHECK(screen_set_window_property_iv(win,48,&usage));
+          CHECK(screen_set_window_property_iv(win,40,size));
+          CHECK(screen_set_window_property_iv(win,5,size));
+          CHECK(screen_set_window_property_iv(win,35,pos));
+          CHECK(screen_create_window_buffers(win,1));
+          CHECK(screen_get_window_property_iv(win,53,&buffers)); if(buffers!=1) goto cleanup;
+          CHECK(screen_get_window_property_pv(win,37,&buf)); if(!buf) goto cleanup;
+          CHECK(screen_get_buffer_property_iv(buf,5,actual));
+          CHECK(screen_get_buffer_property_iv(buf,14,&format));
+          CHECK(screen_get_buffer_property_iv(buf,44,&stride));
+          CHECK(screen_get_buffer_property_pv(buf,34,&pixels));
+          if(!pixels || format!=9 || actual[0]!=320 || actual[1]!=180 || stride<1280 || stride>65536) goto cleanup;
+          for(int y=0;y<180;++y) { unsigned char *row=(unsigned char *)pixels+y*stride;
+          for(int x=0;x<320;++x) { row[x*4]=0; row[x*4+1]=220; row[x*4+2]=0; row[x*4+3]=255; } }
+          CHECK(screen_set_window_property_iv(win,51,&visible));
+          CHECK(screen_post_window(win,buf,1,rect,0)); CHECK(screen_flush_context(ctx,0));
+          printf("FRAME POSTED\n"); sleep(2);
+          n=0; ids=NULL; rc=ilm_getSurfaceIDs(&n,&ids);
+          if(rc || n>1024 || (n && !ids)) goto cleanup;
+          for(uint32_t i=0;i<n;++i) if(ids[i]==sid) owned=1;
+          printf("ILM SURFACE FOUND=%d\n",owned); if(!owned) goto cleanup;
+          /* All changes below affect our own surface/layer except the
+             temporary append to display 0 render order. */
+          #define ILM_CHECK(call) do { rc=(call); printf("%s: rc=%d\n",#call,rc); if(rc) goto cleanup; } while(0)
+          n=0; ids=NULL;
+          ILM_CHECK(ilm_getLayerIDs(&n,&ids));
+          if(n>1024 || (n && !ids)) goto cleanup;
+          for(uint32_t i=0;i<n;++i) if(ids[i]==lid) {
+          printf("TEST LAYER ID ALREADY USED\n"); goto cleanup; }
+          n=0; ids=NULL;
+          ILM_CHECK(ilm_getLayerIDsOnScreen(0,&n,&ids));
+          if(!n || n>128 || !ids) goto cleanup;
+          nl=n; memcpy(original,ids,nl*sizeof(uint32_t));
+          printf("ORIGINAL MAIN LAYERS=%u\n",(unsigned)nl);
+          ILM_CHECK(ilm_layerCreateWithDimension(&lid,320,180));
+          if(lid!=requested) { printf("UNEXPECTED LAYER ID - STOP\n"); goto cleanup; }
+          layer_owned=1;
+          printf("TEST LAYER=0x%08x\n",(unsigned)lid);
+          ILM_CHECK(ilm_layerSetVisibility(lid,0));
+          ILM_CHECK(ilm_layerSetSourceRectangle(lid,0,0,320,180));
+          ILM_CHECK(ilm_layerSetDestinationRectangle(lid,40,40,320,180));
+          ILM_CHECK(ilm_surfaceSetSourceRectangle(sid,0,0,320,180));
+          ILM_CHECK(ilm_surfaceSetDestinationRectangle(sid,0,0,320,180));
+          ILM_CHECK(ilm_layerAddSurface(lid,sid));
+          ILM_CHECK(ilm_commitChanges());
+          n=0; ids=NULL;
+          ILM_CHECK(ilm_getSurfaceIDsOnLayer(lid,&n,&ids));
+          if(n!=1 || !ids || ids[0]!=sid) { printf("ATTACH NOT CONFIRMED\n"); goto cleanup; }
+          printf("ATTACH CONFIRMED\n");
+          n=0; ids=NULL;
+          ILM_CHECK(ilm_getLayerIDsOnScreen(0,&n,&ids));
+          if(n>129 || (n && !ids)) goto cleanup;
+          uint32_t base=0; int already=0;
+          for(uint32_t i=0;i<n;++i) {
+          if(ids[i]==lid) { already=1; continue; }
+          if(base>=nl || ids[i]!=original[base++]) { printf("MAIN ORDER CHANGED - STOP\n"); goto cleanup; }
+          }
+          if(base!=nl) { printf("MAIN ORDER CHANGED - STOP\n"); goto cleanup; }
+          memcpy(order,original,nl*sizeof(uint32_t)); order[nl]=lid;
+          if(!already || ids[n-1]!=lid) {
+          ILM_CHECK(ilm_displaySetRenderOrder(0,order,nl+1));
+          }
+          visibility_attempt=1;
+          ILM_CHECK(ilm_surfaceSetVisibility(sid,1));
+          ILM_CHECK(ilm_layerSetVisibility(lid,1));
+          ILM_CHECK(ilm_commitChanges());
+          n=0; ids=NULL;
+          ILM_CHECK(ilm_getLayerIDsOnScreen(0,&n,&ids));
+          if(n!=nl+1 || !ids || memcmp(ids,order,n*sizeof(uint32_t))) {
+          printf("MAIN ORDER NOT CONFIRMED\n"); goto cleanup; }
+          printf("MAIN ORDER CONFIRMED\n");
+          printf("LOOK AT BMW SCREEN NOW - 15 SECONDS\n");
+          sleep(15);
+          result=0;
+          cleanup:
+          if(owned && visibility_attempt && ilm_surfaceSetVisibility && ilm_commitChanges) {
+          rc=ilm_surfaceSetVisibility(sid,0); printf("HIDE SURFACE=%d\n",rc); if(rc) result=1;
+          }
+          if(layer_owned) {
+          rc=ilm_layerSetVisibility(lid,0); printf("HIDE LAYER=%d\n",rc); if(rc) result=1;
+          rc=ilm_commitChanges(); printf("HIDE COMMIT=%d\n",rc); if(rc) result=1;
+          /* Preserve any concurrent changes: remove only our ID from
+             the current order, never overwrite with a stale snapshot. */
+          n=0; ids=NULL; rc=ilm_getLayerIDsOnScreen(0,&n,&ids);
+          if(!rc && n<=129 && (!n || ids)) {
+          uint32_t keep=0; for(uint32_t i=0;i<n;++i) if(ids[i]!=lid) order[keep++]=ids[i];
+          if(keep<n && keep>0) {
+          rc=ilm_displaySetRenderOrder(0,order,keep); printf("DETACH ORDER=%d\n",rc); if(rc) result=1;
+          } else if(keep<n) { printf("UNEXPECTED EMPTY ORDER - STOP\n"); result=1; }
+          } else { printf("CLEANUP ORDER QUERY FAILED\n"); result=1; }
+          rc=ilm_layerRemove(lid); printf("REMOVE TEST LAYER=%d\n",rc); if(rc) result=1;
+          rc=ilm_commitChanges(); printf("CLEANUP COMMIT=%d\n",rc); if(rc) result=1;
+          n=0; ids=NULL; rc=ilm_getLayerIDsOnScreen(0,&n,&ids);
+          if(!rc && n==nl && ids && !memcmp(ids,original,nl*sizeof(uint32_t))) printf("ORIGINAL ORDER VERIFIED\n");
+          else { printf("ORIGINAL ORDER NOT VERIFIED\n"); result=1; }
+          }
+          if(win && screen_destroy_window && screen_destroy_window(win)!=0) result=1;
+          if(ctx && screen_destroy_context && screen_destroy_context(ctx)!=0) result=1;
+          if(initialized && ilm_destroy && ilm_destroy()!=0) result=1;
+          if(s) dlclose(s);
+          if(ilm) dlclose(ilm);
+          alarm(0); printf("TEST FINISHED: %d (NOT A VISUAL CONFIRMATION)\n",result); return result;
+          }
+          EOF
+      - name: Compile ILM layer probe
+        run: |
+          docker run --rm -v "$PWD:/src" qnx65-builder \
+            arm-unknown-nto-qnx6.5.0eabi-gcc \
+            -std=gnu99 -O2 -Wall id4_ilm044.c -o output/id4_ilm044
+      - name: Verify executable
+        run: |
+          test -s output/id4_ilm044
+          file output/id4_ilm044
+          sha256sum output/id4_ilm044
+      - name: Upload V044 executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBT-EVO-ID4-ILM-V044
+          path: output/id4_ilm044
+          if-no-files-found: error
