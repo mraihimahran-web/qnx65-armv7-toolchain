@@ -1,0 +1,105 @@
+
+name: NBT Evo ID4 - Graphics V02
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build QNX toolchain
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --target base-env \
+            --build-arg BASE=base-8.5 \
+            -t qnx65-builder .
+
+      - name: Create graphics prototype
+        run: |
+          mkdir -p output
+          cat > id4_graphics.c <<'EOF'
+          #include <stdio.h>
+          #include <dlfcn.h>
+          #include <unistd.h>
+
+          typedef struct _screen_context *screen_context_t;
+          typedef int (*create_fn)(screen_context_t *, int);
+          typedef int (*destroy_fn)(screen_context_t);
+
+          int main(void)
+          {
+              setbuf(stdout, NULL);
+              alarm(10);
+
+              printf("NBT EVO ID4 - GRAPHICS V0.2\n");
+
+              void *lib = dlopen(
+                  "/fs/sda0/lib/libscreen.so.1",
+                  RTLD_NOW);
+
+              if (!lib) {
+                  printf("ERROR: %s\n", dlerror());
+                  return 1;
+              }
+
+              printf("LIBSCREEN OK\n");
+
+              create_fn create = (create_fn)
+                  dlsym(lib, "screen_create_context");
+
+              destroy_fn destroy = (destroy_fn)
+                  dlsym(lib, "screen_destroy_context");
+
+              if (!create || !destroy) {
+                  printf("SCREEN API NOT AVAILABLE\n");
+                  dlclose(lib);
+                  return 2;
+              }
+
+              printf("SCREEN API OK\n");
+
+              screen_context_t ctx = NULL;
+
+              if (create(&ctx, 0) != 0) {
+                  perror("SCREEN CONTEXT ERROR");
+                  dlclose(lib);
+                  return 3;
+              }
+
+              printf("SCREEN CONTEXT OK\n");
+              destroy(ctx);
+              dlclose(lib);
+              alarm(0);
+
+              printf("GRAPHICS TEST OK\n");
+              return 0;
+          }
+          EOF
+
+      - name: Compile graphics prototype
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            qnx65-builder \
+            arm-unknown-nto-qnx6.5.0eabi-gcc \
+            -O2 -Wall id4_graphics.c \
+            -o output/id4_graphics
+
+      - name: Verify executable
+        run: |
+          file output/id4_graphics
+          sha256sum output/id4_graphics
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NBT-EVO-ID4-Graphics-V02
+          path: output/id4_graphics
