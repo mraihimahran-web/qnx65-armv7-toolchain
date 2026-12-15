@@ -1,0 +1,71 @@
+
+name: NBT Evo ID4 - QNX Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build QNX ARMv7 toolchain
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --target base-env \
+            --build-arg BASE=base-8.5 \
+            -t qnx65-builder .
+
+      - name: Create ID4 test program
+        run: |
+          mkdir -p output
+          cat > id4_test.c <<'EOF'
+          #include <stdio.h>
+          #include <sys/utsname.h>
+
+          int main(void)
+          {
+              struct utsname info;
+
+              printf("NBT EVO ID4 - PROJECT V0.1\n");
+              printf("QNX ARMv7 test program\n");
+
+              if (uname(&info) == 0) {
+                  printf("System: %s\n", info.sysname);
+                  printf("Version: %s\n", info.release);
+                  printf("Machine: %s\n", info.machine);
+              }
+
+              printf("TEST OK\n");
+              return 0;
+          }
+          EOF
+
+      - name: Compile ID4 test
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            qnx65-builder \
+            arm-unknown-nto-qnx6.5.0eabi-gcc \
+            -O2 -Wall \
+            id4_test.c -o output/id4_test
+
+      - name: Verify executable
+        run: |
+          file output/id4_test
+          readelf -h output/id4_test
+          sha256sum output/id4_test
+
+      - name: Downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBT-EVO-ID4-Test-V01
+          path: output/id4_test
