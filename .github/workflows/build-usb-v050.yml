@@ -1,0 +1,117 @@
+name: NBT Evo ID4 - USB V050
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build QNX toolchain with cache
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          platforms: linux/amd64
+          target: base-env
+          build-args: BASE=base-8.5
+          tags: qnx65-builder:latest
+          load: true
+          push: false
+          cache-from: type=gha,scope=qnx65-id4
+          cache-to: type=gha,scope=qnx65-id4,mode=max,ignore-error=true
+      - name: Create USB accessory probe
+        run: |
+          mkdir -p output
+          cat > id4_usb050.c <<'EOF'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <stddef.h>
+          #include <string.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <devctl.h>
+          #include <signal.h>
+
+          #define GET_MODE 0x40040501u
+          #define GET_VERSION 0x40040504u
+          #define CONFIG_SWITCH 0xC6040503u
+          /* Layout inferred from the supplied ARM aoap-switch 1.1.0:
+           * int32 at +0, six zero-terminated 256-byte slots at +4, +260, ... */
+          typedef struct {
+              int32_t version;
+              char manufacturer[256], model[256], description[256];
+              char release[256], uri[256], serial[256];
+          } aoa_config;
+          typedef char size_check[(sizeof(aoa_config)==1540 && offsetof(aoa_config,serial)==1284)?1:-1];
+
+          static int query(int fd, unsigned cmd, const char *label, int32_t *value) {
+              int info=-999;
+              *value=-999;
+              int rc=devctl(fd,(int)cmd,value,sizeof(*value),&info);
+              printf("%s: rc=%d value=%d info=%d\n",label,rc,(int)*value,info);
+              if(rc) printf("QNX ERROR: %s\n",strerror(rc));
+              return rc || *value==-999;
+          }
+          int main(int argc, char **argv) {
+              int fd, rc, info=-999, do_switch=0;
+              int32_t mode, version;
+              aoa_config config;
+              setvbuf(stdout,NULL,_IONBF,0);
+              puts("NBT EVO ID4 - USB V0.5.0");
+              if(argc==2 && !strcmp(argv[1],"--switch")) do_switch=1;
+              else if(argc!=1) { puts("Usage: id4_usb050 [--switch]"); return 2; }
+              alarm(30);
+              fd=open("/dev/android01",O_RDWR);
+              if(fd<0) { perror("OPEN /dev/android01"); return 1; }
+              puts("ANDROID CONTROL OPEN OK");
+              if(query(fd,GET_MODE,"AOA MODE",&mode) ||
+                 query(fd,GET_VERSION,"AOA PROTOCOL",&version)) {
+                  puts("QUERY FAILED - NO SWITCH SENT"); close(fd); return 1;
+              }
+              if(mode!=0 || version<1 || version>2) {
+                  puts("UNEXPECTED MODE OR VERSION - NO SWITCH SENT"); close(fd); return 1;
+              }
+              if(!do_switch) { puts("PROBE OK - NO SWITCH SENT"); close(fd); return 0; }
+              memset(&config,0,sizeof(config));
+              /* Request AOA v1 data only: v2 in this old binary requests legacy USB audio. */
+              config.version=1;
+              strcpy(config.manufacturer,"Android");
+              strcpy(config.model,"Android Auto");
+              strcpy(config.description,"Android Auto");
+              strcpy(config.release,"1.0");
+              strcpy(config.uri,"https://www.android.com/auto/");
+              strcpy(config.serial,"ID4-BENCH-001");
+              puts("REQUEST AOA DATA MODE - ANDROID AUTO IDENTITY");
+              rc=devctl(fd,(int)CONFIG_SWITCH,&config,sizeof(config),&info);
+              printf("CONFIG SWITCH: rc=%d returned_mode=%d info=%d\n",rc,(int)config.version,info);
+              if(rc) printf("QNX ERROR: %s\n",strerror(rc));
+              close(fd);
+              alarm(0);
+              puts("CHECK USB ENUMERATION - DO NOT RETRY AUTOMATICALLY");
+              return rc || config.version!=1;
+          }
+          EOF
+      - name: Compile USB accessory probe
+        run: |
+          docker run --rm -v "$PWD:/src" qnx65-builder \
+            arm-unknown-nto-qnx6.5.0eabi-gcc \
+            -std=gnu99 -O2 -Wall -Wextra id4_usb050.c -o output/id4_usb050
+      - name: Verify executable
+        run: |
+          test -s output/id4_usb050
+          file output/id4_usb050
+          sha256sum output/id4_usb050
+      - name: Upload V050 executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBT-EVO-ID4-USB-V050
+          path: output/id4_usb050
+          if-no-files-found: error
