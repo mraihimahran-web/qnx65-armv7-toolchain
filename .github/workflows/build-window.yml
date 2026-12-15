@@ -199,9 +199,52 @@ jobs:
               CHECK(screen_post_window(
                   win, buffers[0], 1, rect, 0));
 
-              printf("FRAME POSTED\n");
-              sleep(5);
-              result = 0;
+              
+          printf("FRAME POSTED\n");
+
+          int (*flush)(void *, int) =
+              (int (*)(void *, int))
+              dlsym(lib, "screen_flush_context");
+
+          if (!flush) {
+              printf("FLUSH API MISSING\n");
+              goto cleanup;
+          }
+
+          int self_layout = 0;
+          int zorder = 1;
+          int actual_visible = -1;
+
+          CHECK(screen_get_window_property_iv(
+              win, 103, &self_layout));
+
+          printf("SELF_LAYOUT=%d\n", self_layout);
+
+          if (self_layout == 1) {
+              CHECK(screen_set_window_property_iv(
+                  win, 54, &zorder));
+
+              CHECK(screen_set_window_property_iv(
+                  win, VISIBLE, &visible));
+          }
+
+          CHECK(flush(ctx, 0));
+
+          CHECK(screen_get_window_property_iv(
+              win, VISIBLE, &actual_visible));
+
+          printf("VISIBLE=%d\n", actual_visible);
+
+          CHECK(screen_get_window_property_iv(
+              win, 54, &zorder));
+
+          printf("ZORDER=%d\n", zorder);
+
+          printf("DISPLAY TEST V0.3.1\n");
+
+          sleep(10);
+          result = 0;
+
 
           cleanup:
               if (win && screen_destroy_window) {
