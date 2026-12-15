@@ -1,0 +1,167 @@
+
+name: NBT Evo ID4 - ILM V041
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build QNX toolchain
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --target base-env \
+            --build-arg BASE=base-8.5 \
+            -t qnx65-builder .
+
+      - name: Create ILM display probe
+        run: |
+          mkdir -p output
+          cat > id4_ilm041.c <<'EOF'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <dlfcn.h>
+          #include <unistd.h>
+
+          typedef int (*simple_fn)(void);
+
+          typedef int (*resolution_fn)(
+              uint32_t, uint32_t *, uint32_t *);
+
+          typedef int (*layers_fn)(
+              uint32_t, uint32_t *, uint32_t **);
+
+          int main(void)
+          {
+              setbuf(stdout, NULL);
+              alarm(30);
+
+              printf("NBT EVO ID4 - ILM V0.4.1\n");
+
+              void *lib = dlopen(
+                  "/fs/sda0/opt/sys/lib/"
+                  "libilmClient.gpp.so.1",
+                  RTLD_NOW);
+
+              if (!lib) {
+                  printf("DLOPEN ERROR: %s\n", dlerror());
+                  return 1;
+              }
+
+              simple_fn init = (simple_fn)
+                  dlsym(lib, "ilm_init");
+
+              simple_fn destroy = (simple_fn)
+                  dlsym(lib, "ilm_destroy");
+
+              resolution_fn resolution = (resolution_fn)
+                  dlsym(lib, "ilm_getScreenResolution");
+
+              layers_fn layers = (layers_fn)
+                  dlsym(lib, "ilm_getLayerIDsOnScreen");
+
+              if (!init || !destroy ||
+                  !resolution || !layers) {
+                  printf("ILM API MISSING\n");
+                  dlclose(lib);
+                  return 2;
+              }
+
+              int rc = init();
+
+              printf("ILM INIT RESULT=%d\n", rc);
+
+              if (rc != 0) {
+                  dlclose(lib);
+                  return 3;
+              }
+
+              int found = 0;
+
+              for (uint32_t id = 0; id <= 2; id++) {
+
+                  uint32_t width = 0;
+                  uint32_t height = 0;
+
+                  rc = resolution(id, &width, &height);
+
+                  printf("DISPLAY %u: rc=%d %ux%u\n",
+                         (unsigned)id, rc,
+                         (unsigned)width,
+                         (unsigned)height);
+
+                  if (rc != 0)
+                      continue;
+
+                  if (width != 1280 || height != 480)
+                      continue;
+
+                  found = 1;
+
+                  printf("MAIN DISPLAY CANDIDATE=%u\n",
+                         (unsigned)id);
+
+                  uint32_t count = 0;
+                  uint32_t *ids = NULL;
+
+                  rc = layers(id, &count, &ids);
+
+                  printf("DISPLAY LAYERS: rc=%d count=%u\n",
+                         rc, (unsigned)count);
+
+                  if (rc != 0 || count > 128 ||
+                      (count && !ids))
+                      continue;
+
+                  for (uint32_t i = 0; i < count; i++) {
+                      printf("LAYER[%u]=0x%08x\n",
+                             (unsigned)i,
+                             (unsigned)ids[i]);
+                  }
+              }
+
+              rc = destroy();
+
+              printf("ILM DESTROY RESULT=%d\n", rc);
+
+              dlclose(lib);
+              alarm(0);
+
+              if (found)
+                  printf("MAIN DISPLAY FOUND\n");
+              else
+                  printf("MAIN DISPLAY NOT CONFIRMED\n");
+
+              printf("ILM DISPLAY PROBE FINISHED\n");
+
+              return found && rc == 0 ? 0 : 4;
+          }
+          EOF
+
+      - name: Compile ILM display probe
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            qnx65-builder \
+            arm-unknown-nto-qnx6.5.0eabi-gcc \
+            -std=gnu99 -O2 -Wall id4_ilm041.c \
+            -o output/id4_ilm041
+
+      - name: Verify executable
+        run: |
+          file output/id4_ilm041
+          sha256sum output/id4_ilm041
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NBT-EVO-ID4-ILM-V041
+          path: output/id4_ilm041
