@@ -1,5 +1,5 @@
 
-name: NBT Evo ID4 - Window V03
+name: NBT Evo ID4 - Window V032
 
 on:
   workflow_dispatch:
@@ -43,6 +43,7 @@ jobs:
               USAGE = 48,
               VISIBLE = 51,
               RENDER_BUFFER_COUNT = 53,
+              ZORDER = 54,
               RGBX8888 = 9,
               USAGE_WRITE = 4
           };
@@ -79,6 +80,8 @@ jobs:
               int visible = 1;
               int stride = 0;
               int count = 0;
+              int zorder = 1;
+              int actual_visible = -1;
               int result = 1;
 
               int (*screen_create_context)(void **, int);
@@ -98,11 +101,12 @@ jobs:
                   (void *, int, void **);
               int (*screen_post_window)
                   (void *, void *, int, const int *, int);
+              int (*screen_flush_context)(void *, int);
 
               setbuf(stdout, NULL);
-              alarm(20);
+              alarm(25);
 
-              printf("NBT EVO ID4 - WINDOW V0.3\n");
+              printf("NBT EVO ID4 - WINDOW V0.3.2\n");
 
               void *lib = dlopen(
                   "/fs/sda0/lib/libscreen.so.1",
@@ -124,6 +128,7 @@ jobs:
               LOAD(screen_get_buffer_property_iv);
               LOAD(screen_get_buffer_property_pv);
               LOAD(screen_post_window);
+              LOAD(screen_flush_context);
 
               CHECK(screen_create_context(&ctx, 0));
               printf("CONTEXT OK\n");
@@ -199,52 +204,37 @@ jobs:
               CHECK(screen_post_window(
                   win, buffers[0], 1, rect, 0));
 
-              
-          printf("FRAME POSTED\n");
+              printf("FRAME POSTED\n");
 
-          int (*flush)(void *, int) =
-              (int (*)(void *, int))
-              dlsym(lib, "screen_flush_context");
+              if (screen_set_window_property_iv(
+                  win, ZORDER, &zorder) != 0)
+                  perror("ZORDER SET ERROR");
 
-          if (!flush) {
-              printf("FLUSH API MISSING\n");
-              goto cleanup;
-          }
+              if (screen_set_window_property_iv(
+                  win, VISIBLE, &visible) != 0)
+                  perror("VISIBLE SET ERROR");
 
-          int self_layout = 0;
-          int zorder = 1;
-          int actual_visible = -1;
+              if (screen_flush_context(ctx, 0) != 0)
+                  perror("FLUSH ERROR");
+              else
+                  printf("FLUSH OK\n");
 
-          CHECK(screen_get_window_property_iv(
-              win, 103, &self_layout));
+              if (screen_get_window_property_iv(
+                  win, VISIBLE, &actual_visible) == 0)
+                  printf("VISIBLE=%d\n", actual_visible);
+              else
+                  perror("VISIBLE GET ERROR");
 
-          printf("SELF_LAYOUT=%d\n", self_layout);
+              if (screen_get_window_property_iv(
+                  win, ZORDER, &zorder) == 0)
+                  printf("ZORDER=%d\n", zorder);
+              else
+                  perror("ZORDER GET ERROR");
 
-          if (self_layout == 1) {
-              CHECK(screen_set_window_property_iv(
-                  win, 54, &zorder));
+              printf("DISPLAY TEST V0.3.2\n");
 
-              CHECK(screen_set_window_property_iv(
-                  win, VISIBLE, &visible));
-          }
-
-          CHECK(flush(ctx, 0));
-
-          CHECK(screen_get_window_property_iv(
-              win, VISIBLE, &actual_visible));
-
-          printf("VISIBLE=%d\n", actual_visible);
-
-          CHECK(screen_get_window_property_iv(
-              win, 54, &zorder));
-
-          printf("ZORDER=%d\n", zorder);
-
-          printf("DISPLAY TEST V0.3.1\n");
-
-          sleep(10);
-          result = 0;
-
+              sleep(10);
+              result = 0;
 
           cleanup:
               if (win && screen_destroy_window) {
@@ -261,7 +251,7 @@ jobs:
               alarm(0);
 
               if (result == 0)
-                  printf("WINDOW TEST OK - CLOSED\n");
+                  printf("WINDOW TEST FINISHED - CLOSED\n");
               else
                   printf("WINDOW TEST FAILED\n");
 
@@ -285,5 +275,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NBT-EVO-ID4-Window-V03
+          name: NBT-EVO-ID4-Window-V032
           path: output/id4_window
